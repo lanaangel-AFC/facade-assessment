@@ -583,7 +583,7 @@ async function buildSystemReviewInputs(systemId: number, projectId: number): Pro
     usedIds.add(d.id);
   }
   if (sections.length === 0) return { block: "", imageParts: [], usedIds };
-  const block = `DRAWINGS AND DOCUMENTS FOR REVIEW (selected by the engineer for this system description). Read each one and use it to add construction detail that site photos cannot show (e.g. framing and fixing arrangement, bracket and anchor types, cavity, insulation, membranes and flashings, glass make-up, joint design, fire-stopping). Treat the engineer's commentary as authoritative on what the design implies. Where a detail comes only from drawings or specifications, say so (e.g. "the drawings indicate…"); where it is confirmed on site, describe it as observed. Do not cite references inline. Ignore content that does not relate to this system.
+  const block = `DRAWINGS AND DOCUMENTS FOR REVIEW (selected by the engineer for this system description). Read each one and use it to add construction detail that site photos cannot show (e.g. framing and fixing arrangement, bracket and anchor types, cavity, insulation, membranes and flashings, glass make-up, joint design, fire-stopping). Treat the engineer's commentary as authoritative on what the design implies. Where a detail comes only from drawings or specifications, say so (e.g. "the drawings indicate…"); where it is confirmed on site, describe it as observed. Do not cite references inline. Ignore content that does not relate to this system. For each reference uploaded for this system, include the relevant construction details it shows (e.g. profiles, fixings, gaskets, drainage, glass make-up).
 
 ${sections.join("\n\n")}
 
@@ -632,7 +632,7 @@ Related Systems: ${system.relatedSystems || "None noted"}
   const projectDocsBlock = await buildProjectDocumentsBlock(system.projectId, review.usedIds);
   const engineerNotes = truncateToTokens(((system as any).engineerNotes || "").trim(), ENGINEER_NOTES_TOKEN_CAP);
   const engineerNotesBlock = engineerNotes
-    ? `ENGINEER'S NOTES ON THIS SYSTEM (written by the inspecting engineer — authoritative; use every relevant point and expand on it in the description, but do not contradict it):\n${engineerNotes}\n\n---\n\n`
+    ? `ENGINEER'S NOTES ON THIS SYSTEM are given in the user message. They are the most important input: written by the inspecting engineer from site, they override photos, documents and style exemplars.\n\n---\n\n`
     : "";
   const hasReview = review.block.length > 0;
 
@@ -647,7 +647,7 @@ Use information from the project documents to inform your analysis. Do not cite 
 
 ${hasPhotos ? CAPTION_GUIDANCE + "\n\n" : ""}STYLE RULES:${v2Photo}
 - Use a structured numbered/lettered list format, NOT flowing paragraphs.
-- Be concise. Elaborate on the information provided by the user, and${hasPhotos ? " use the photos (and the caption accompanying each) to identify additional details about the system (glazing type, retention method, frame finish, cladding material, jointing, etc.)." : " do not invent details not supported by the data."}
+- ${engineerNotes ? "Write each item in concise sentences, but completeness comes first: every fact, observation and implication in the engineer's notes must appear in the description, using the engineer's specific terms (e.g. component names, levels, locations). Do not merge several of the engineer's points into one vague phrase or replace specifics with generalities." : "Be concise."} Elaborate on the information provided by the user, and${hasPhotos ? " use the photos (and the caption accompanying each) to identify additional details about the system (glazing type, retention method, frame finish, cladding material, jointing, etc.)." : " do not invent details not supported by the data."}
 - Use Australian facade engineering terminology.
 
 FORMAT — follow this exact structure:
@@ -674,12 +674,12 @@ b. Floor to ceiling glazing assembly comprising three panels: spandrel/vision/sp
    iii. Vision panes are insulated glazing units (IGUs).
 c. Frames are aluminium with a powdercoated finish.
 
-Keep it to ${hasReview || engineerNotes ? "3-8" : "3-6"} lettered items.${hasReview ? " Use the drawings and documents for review to add concealed or as-designed detail as sub-items under the relevant lettered item, rather than as a separate list." : ""}${hasPhotos ? " Use the photos to supplement the user-provided data — identify visible details like glass type, retention method, frame colour/material, joint types, cladding profiles, etc. that the user may not have noted." : ""} Do not add boilerplate about standards compliance or expected performance.
+${hasReview || engineerNotes ? "Use as many lettered items and sub-items as needed to cover every point (typically 4-10 lettered items); do not drop information to stay short." : "Keep it to 3-6 lettered items."}${hasReview ? " Use the drawings and documents for review to add concealed or as-designed detail as sub-items under the relevant lettered item, rather than as a separate list." : ""}${hasPhotos ? " Use the photos to supplement the user-provided data — identify visible details like glass type, retention method, frame colour/material, joint types, cladding profiles, etc. that the user may not have noted." : ""} Do not add boilerplate about standards compliance or expected performance.
 Return ONLY the description text.${trainingExamples}`;
 
   // Build the user message content with text and optional photos
   const userContent: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [
-    { type: "text", text: `Generate a facade system description based on these details:\n\n${context}${engineerNotes ? "\n\nThe engineer's notes on this system are in the instructions above." : ""}${hasPhotos ? "\n\nPhotos of this facade system are attached. Use them to identify additional details not covered in the text above." : ""}${review.imageParts.length ? "\n\nDrawing images follow the photos, each labelled with its reference and the engineer's commentary." : ""}` },
+    { type: "text", text: `Generate a facade system description based on these details:\n\n${context}${engineerNotes ? `\n\nENGINEER'S NOTES (from site — include every point below in the description; where a note explains a design intent or a consequence, such as provision for movement or an implication for fit-out or maintenance, keep that explanation):\n"""\n${engineerNotes}\n"""` : ""}${hasPhotos ? "\n\nPhotos of this facade system are attached. Use them to identify additional details not covered in the text above." : ""}${review.imageParts.length ? "\n\nDrawing images follow the photos, each labelled with its reference and the engineer's commentary." : ""}` },
     ...imageParts,
     ...review.imageParts,
   ];
@@ -701,10 +701,11 @@ Return ONLY the description text.${trainingExamples}`;
       { role: "system", content: systemPrompt },
       { role: "user", content: userContent },
     ],
-    max_tokens: 900,
+    max_tokens: 1400,
     temperature: 0.3,
   });
 
+  console.log(`[ai] generateSystemDescription system=${systemId} model=${response.model} notes=${engineerNotes ? "yes" : "no"} reviewDocs=${review.usedIds.size} drawingImages=${review.imageParts.length / 2} photos=${imageParts.length / 2}`);
   return response.choices[0]?.message?.content?.trim() || "";
 }
 
