@@ -68,6 +68,7 @@ export const facadeSystems = sqliteTable("facade_systems", {
   aiDescription: text("ai_description").default(""), // AI-generated prose description
   roofTypes: text("roof_types").default("[]"), // JSON array of roof type strings (used when system is Roof)
   reportHeading: text("report_heading").default(""), // v2: systems sharing a heading are combined in 3.3
+  engineerNotes: text("engineer_notes").default(""), // free-text notes read by the AI when generating the description (not exported)
   sortOrder: integer("sort_order").default(0),
   createdAt: text("created_at").notNull(),
 });
@@ -270,6 +271,10 @@ export const projectDocuments = sqliteTable("project_documents", {
   extractionStatus: text("extraction_status").default("pending"), // pending | processing | complete | error | skipped
   extractionError: text("extraction_error").default(""),
   extractedText: text("extracted_text").default(""),
+  // System-description inputs
+  reviewForSystems: integer("review_for_systems").default(0), // 1 = AI reviews this doc when generating system descriptions
+  systemId: integer("system_id"), // set when the drawing was uploaded against a specific system
+  designCommentary: text("design_commentary").default(""), // engineer's commentary on the design implications shown
 });
 
 // Report Library Documents (Global RAG source documents — past AFC reports)
