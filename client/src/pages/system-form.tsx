@@ -159,18 +159,26 @@ export default function SystemForm() {
     return photos.find((p) => p.slot === slot);
   };
 
+  // Everything currently on the page, in the shape the API stores.
+  const buildPayload = () => {
+    const resolvedSystemType =
+      systemTypeSelect === "Other" ? customSystemType.trim() : systemTypeSelect;
+    return {
+      ...form,
+      systemType: resolvedSystemType,
+      materials: JSON.stringify(materials.filter((m) => m.name.trim() || m.detail.trim())),
+      keyFeatures: JSON.stringify(
+        featureInput.trim() && !keyFeatures.includes(featureInput.trim())
+          ? [...keyFeatures, featureInput.trim()] // a typed-but-not-added feature still counts
+          : keyFeatures
+      ),
+      roofTypes: JSON.stringify(isRoofSystemType(resolvedSystemType) ? roofTypes : []),
+    };
+  };
+
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const resolvedSystemType =
-        systemTypeSelect === "Other" ? customSystemType.trim() : systemTypeSelect;
-      const payload = {
-        ...form,
-        systemType: resolvedSystemType,
-        materials: JSON.stringify(materials),
-        keyFeatures: JSON.stringify(keyFeatures),
-        roofTypes: JSON.stringify(isRoofSystemType(resolvedSystemType) ? roofTypes : []),
-        createdAt: new Date().toISOString(),
-      };
+      const payload = { ...buildPayload(), createdAt: new Date().toISOString() };
       if (isEdit) {
         const res = await apiRequest("PATCH", `/api/systems/${systemId}`, payload);
         return res.json();
@@ -783,8 +791,13 @@ export default function SystemForm() {
                 onClick={async () => {
                   setAiDescribing(true);
                   try {
-                    // Save the notes first so the AI reads the latest text.
-                    await apiRequest("PATCH", `/api/systems/${systemId}`, { engineerNotes: form.engineerNotes });
+                    // Save every field on the page first so the AI reads exactly what is shown,
+                    // and let auto-saving photo captions / drawing commentary finish.
+                    (document.activeElement as HTMLElement | null)?.blur?.();
+                    await new Promise((r) => setTimeout(r, 900));
+                    const { aiDescription: _omit, ...current } = buildPayload();
+                    await apiRequest("PATCH", `/api/systems/${systemId}`, current);
+                    queryClient.invalidateQueries({ queryKey: [`/api/projects/${projectId}/systems`] });
                     const res = await aiRequest("/api/ai/generate-system-description", { systemId: Number(systemId) });
                     const data = await res.json();
                     setForm(prev => ({ ...prev, aiDescription: data.description }));
