@@ -81,7 +81,7 @@ export const observations = sqliteTable("observations", {
   observationId: text("observation_id").notNull(), // e.g. "4.2-1"
   location: text("location").notNull(), // specific location within the system
   defectCategory: text("defect_category").notNull(),
-  severity: text("severity").notNull(), // Safety/Risk, Essential, Desirable, Monitor
+  severity: text("severity").notNull(), // Safety/Risk, Construction Related Defect - Warranty Item, Essential, Desirable, Monitor
   extent: text("extent").notNull(), // Isolated, Localised, Widespread, Systemic
   fieldNote: text("field_note").default(""), // Brief note from site
   indicators: text("indicators").default("[]"), // JSON array of observed indicators
@@ -388,7 +388,11 @@ export type InsertObservationLink = z.infer<typeof insertObservationLinkSchema>;
 // (the AI never assigns it as a recommendation category), so the "effective"
 // severity used for CAPEX grouping/totals/Word export must be derived by
 // promoting the observation's severity to Safety/Risk when applicable.
-export const SEVERITIES = ["Safety/Risk", "Essential", "Desirable", "Monitor"] as const;
+// Construction-related defects to be raised with the builder under warranty.
+// Like Safety/Risk, it is set on the observation and promoted over the
+// recommendation category (Safety/Risk still wins).
+export const WARRANTY_SEVERITY = "Construction Related Defect - Warranty Item" as const;
+export const SEVERITIES = ["Safety/Risk", WARRANTY_SEVERITY, "Essential", "Desirable", "Monitor"] as const;
 export type Severity = typeof SEVERITIES[number];
 
 export const RECOMMENDATION_CATEGORIES = ["Essential", "Desirable", "Monitor"] as const;
@@ -399,6 +403,8 @@ export function effectiveSeverity(
   obsSeverity: string | null | undefined,
 ): Severity {
   if (obsSeverity === "Safety/Risk") return "Safety/Risk";
+  if (obsSeverity === WARRANTY_SEVERITY) return WARRANTY_SEVERITY;
+  if (recCategory === "Safety/Risk" || recCategory === WARRANTY_SEVERITY) return recCategory;
   if (recCategory === "Essential" || recCategory === "Desirable" || recCategory === "Monitor") {
     return recCategory;
   }
