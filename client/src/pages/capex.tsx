@@ -33,6 +33,13 @@ const severityClasses = (cat: string): { bg: string; border: string; text: strin
         text: "text-red-800 dark:text-red-300",
         chip: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300 border-red-300",
       };
+    case "Construction Related Defect - Warranty Item":
+      return {
+        bg: "bg-purple-50 dark:bg-purple-900/20",
+        border: "border-l-4 border-l-purple-500",
+        text: "text-purple-800 dark:text-purple-300",
+        chip: "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300 border-purple-300",
+      };
     case "Essential":
       return {
         bg: "bg-orange-50 dark:bg-orange-900/20",
@@ -305,7 +312,7 @@ export default function CapexPage() {
   // the Safety/Risk subtotal even when rec.category is Essential/Desirable/Monitor).
   const totals = useMemo(() => {
     const buckets: Record<Severity, number> = {
-      "Safety/Risk": 0, "Essential": 0, "Desirable": 0, "Monitor": 0,
+      "Safety/Risk": 0, "Construction Related Defect - Warranty Item": 0, "Essential": 0, "Desirable": 0, "Monitor": 0,
     };
     let grand = 0;
     for (const row of rows) {

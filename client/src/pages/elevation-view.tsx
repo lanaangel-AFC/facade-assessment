@@ -32,6 +32,7 @@ interface EnrichedPin {
 function severityColor(severity: string): string {
   switch (severity) {
     case "Safety/Risk": return "bg-red-500";
+    case "Construction Related Defect - Warranty Item": return "bg-purple-500";
     case "Essential": return "bg-orange-500";
     case "Desirable": return "bg-yellow-500";
     case "Monitor": return "bg-green-500";

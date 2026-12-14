@@ -45,6 +45,7 @@ type GroupWithObs = {
 const severityColor = (s: string) => {
   switch (s) {
     case "Safety/Risk": return "bg-red-100 text-red-800";
+    case "Construction Related Defect - Warranty Item": return "bg-purple-100 text-purple-800";
     case "Essential": return "bg-amber-100 text-amber-800";
     case "Desirable": return "bg-blue-100 text-blue-800";
     case "Monitor": return "bg-green-100 text-green-800";

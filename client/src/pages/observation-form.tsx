@@ -1,3 +1,4 @@
+import { SEVERITIES } from "@shared/schema";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { TIMEFRAMES as V2_TIMEFRAMES, isV2 } from "@shared/reportV2";
 import { queryClient, apiRequest } from "@/lib/queryClient";
@@ -58,7 +59,6 @@ const DEFECT_CATEGORIES = [
   "Other",
 ];
 
-const SEVERITIES = ["Safety/Risk", "Essential", "Desirable", "Monitor"];
 const EXTENTS = ["Isolated", "Localised", "Widespread", "Systemic"];
 
 const INDICATORS = [

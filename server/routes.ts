@@ -1910,6 +1910,7 @@ export async function registerRoutes(
         const markers = pins.map((pin) => {
           const obs = allObservations.find(o => o.id === pin.observationId);
           const color = obs?.severity === "Safety/Risk" ? "#EF4444"
+            : obs?.severity === "Construction Related Defect - Warranty Item" ? "#8B5CF6"
             : obs?.severity === "Essential" ? "#F97316"
             : obs?.severity === "Desirable" ? "#EAB308"
             : "#22C55E";
@@ -2491,6 +2492,8 @@ export async function registerRoutes(
         timeframe: string, category: string, budget: string,
         isHeader: boolean, isAlt: boolean, withLink: boolean, anchorOverride?: string
       ): TableRow => {
+        // The full warranty label wraps badly in the narrow Severity column.
+        if (category === "Construction Related Defect - Warranty Item") category = "Warranty item";
         const bgColor = isHeader ? TEAL : isAlt ? ALT_ROW : WHITE;
         const textColor = isHeader ? WHITE : BLACK;
         const fontSize = isHeader ? 18 : 16;
@@ -3096,6 +3099,7 @@ export async function registerRoutes(
               const obs = allObservations.find(o => o.id === pin.observationId);
               if (!obs) return "";
               const color = obs.severity === "Safety/Risk" ? "#EF4444"
+            : obs.severity === "Construction Related Defect - Warranty Item" ? "#8B5CF6"
                 : obs.severity === "Essential" ? "#F97316"
                 : obs.severity === "Desirable" ? "#EAB308"
                 : "#22C55E";

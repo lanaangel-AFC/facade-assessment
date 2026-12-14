@@ -1458,7 +1458,7 @@ export async function suggestIssues(projectId: number): Promise<{ title: string;
   const system = `${buildProjectContextBlock((project as any).projectContext)}${spatial}You are Lana Angel of Angel Façade Consulting, planning Section 4 (Observations) of a façade report. Section 4 is organised by ISSUE, not by system, in priority order. Group the observations below into issues.
 
 RULES:
-- Order issues by importance: safety/risk first, then items most likely to cause damage or cost (water ingress, structural, high budget), then general condition items, then minor/maintenance items.
+- Order issues by importance: safety/risk first, then construction related defects (warranty items), then items most likely to cause damage or cost (water ingress, structural, high budget), then general condition items, then minor/maintenance items.
 - An issue may draw observations from several systems (e.g. "Water ingress" combining a skylight leak and glazing head leaks).
 - Titles are short and plain, like a report heading: "Loose and detaching louvres", "Deteriorated parapet-mounted lightbox", "Water ingress", "Concrete panels", "Main roof, levels 27 - 28", "Ground level awnings".
 - Use 3-10 issues. Minor leftover items can go in a final issue such as "Miscellaneous items".
@@ -1618,6 +1618,7 @@ export async function generateExecutiveSummary(projectId: number): Promise<strin
 
   const safetyItems = allObservations.filter(o => o.severity === "Safety/Risk").length;
   const essentialItems = allObservations.filter(o => o.severity === "Essential").length;
+  const warrantyItems = allObservations.filter(o => o.severity === "Construction Related Defect - Warranty Item").length;
 
   const context = `
 Building: ${project.name}
@@ -1636,6 +1637,7 @@ ${obsSummary || "None recorded"}
 Summary Statistics:
 - Total observations: ${allObservations.length}
 - Safety/Risk items: ${safetyItems}
+- Construction related defect (warranty) items: ${warrantyItems}
 - Essential items: ${essentialItems}
 - Total recommendations: ${allRecommendations.length}
 - Approximate total works budget: $${totalBudget.toLocaleString() || "TBC"}
@@ -1666,6 +1668,7 @@ Major recommendations
 
 RULES:
 - If there are no Safety/Risk items, write "No safety or risk items were identified." under that heading.
+- Observations with severity "Construction Related Defect - Warranty Item" are construction-related defects to be raised with the builder for rectification under warranty. Include them under "Other key findings" (unless they are also safety items) and identify them as warranty items.
 - Do not repeat the same item under more than one heading.
 - Do not include budget figures — a Works BUDGET table follows the summary.
 - Only state facts from the data. Do not speculate on causes unless the data states them.
