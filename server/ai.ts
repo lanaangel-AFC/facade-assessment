@@ -2,6 +2,7 @@ import OpenAI from "openai";
 import { parseMatrix, matrixHasContent, buildInspectionText, inspectionTextToPlain, matrixDates } from "@shared/inspectionMatrix";
 import { storage, dataDir } from "./storage";
 import fs from "fs";
+import { execFileSync } from "child_process";
 import path from "path";
 import sharp from "sharp";
 import { encode as encodeGpt4o } from "gpt-tokenizer/model/gpt-4o";
@@ -17,6 +18,12 @@ const MAX_GROUP_PHOTOS = 8;
 const MAX_PER_CALL_PHOTOS = 6;
 const VISION_MAX_EDGE_PX = 1024;
 const LINKED_OBS_TOKEN_CAP = 4000;
+// System-description inputs (engineer notes, system drawings, Project Data docs ticked for review)
+const ENGINEER_NOTES_TOKEN_CAP = 1500;
+const REVIEW_DOCS_TOKEN_CAP = 6000;
+const MAX_DRAWING_IMAGES = 4;
+const MAX_PDF_PAGES_PER_DRAWING = 2;
+const DRAWING_MAX_EDGE_PX = 1600;
 
 // Two style guidance rules added per Lana's feedback (Feature 3). Appended to
 // both observation and group narrative system prompts so the model:
@@ -262,7 +269,7 @@ async function getProjectContextById(projectId: number | null | undefined): Prom
  * Skips docs with status "skipped" or "error" (handled upstream by the storage
  * helper, which only returns status=complete with non-empty text).
  */
-async function buildProjectDocumentsBlock(projectId: number | null | undefined): Promise<string> {
+async function buildProjectDocumentsBlock(projectId: number | null | undefined, excludeIds: Set<number> = new Set()): Promise<string> {
   if (!projectId) return "";
   let docs;
   try {
@@ -270,7 +277,8 @@ async function buildProjectDocumentsBlock(projectId: number | null | undefined):
   } catch {
     return "";
   }
-  if (!docs || docs.length === 0) return "";
+  docs = (docs || []).filter((d) => !excludeIds.has(d.id));
+  if (docs.length === 0) return "";
 
   // Score: lower is better. Negative most-recent-uploaded weight is dominant.
   const scored = docs.map((d) => {
@@ -464,6 +472,127 @@ Keep each field brief. Materials: list only what you can see. Key features: 2-4 
   return JSON.parse(jsonMatch[0]);
 }
 
+/**
+ * Render a drawing for vision: images are resized directly; PDFs have their
+ * first page(s) rendered to PNG with pdftoppm (poppler-utils, installed in the
+ * Dockerfile). Rendered pages are cached beside the source file.
+ */
+async function loadDrawingImages(filePath: string, mimeType: string, maxPages: number): Promise<{ base64: string; mimeType: string }[]> {
+  if (!filePath || !fs.existsSync(filePath)) return [];
+  const isPdf = /pdf/i.test(mimeType) || /\.pdf$/i.test(filePath);
+  const isImage = /^image\//.test(mimeType) || /\.(jpe?g|png|webp)$/i.test(filePath);
+  const resize = async (src: string) => {
+    try {
+      const buf = await sharp(src)
+        .rotate()
+        .resize({ width: DRAWING_MAX_EDGE_PX, height: DRAWING_MAX_EDGE_PX, fit: "inside", withoutEnlargement: true })
+        .png()
+        .toBuffer();
+      return { base64: buf.toString("base64"), mimeType: "image/png" };
+    } catch {
+      return null;
+    }
+  };
+  if (isImage) {
+    const one = await resize(filePath);
+    return one ? [one] : [];
+  }
+  if (!isPdf || maxPages <= 0) return [];
+  const out: { base64: string; mimeType: string }[] = [];
+  for (let page = 1; page <= maxPages; page++) {
+    const prefix = `${filePath}.p${page}`;
+    const png = `${prefix}.png`;
+    if (!fs.existsSync(png)) {
+      try {
+        execFileSync("pdftoppm", ["-png", "-r", "110", "-f", String(page), "-l", String(page), "-singlefile", filePath, prefix], { timeout: 30000 });
+      } catch {
+        break; // page doesn't exist or poppler unavailable
+      }
+    }
+    if (!fs.existsSync(png)) break;
+    const img = await resize(png);
+    if (img) out.push(img);
+  }
+  return out;
+}
+
+/**
+ * Collect the extra inputs for a system description:
+ *   - drawings uploaded against this system (with the engineer's design commentary)
+ *   - Project Data documents ticked "Review for system descriptions" (project-wide)
+ * Returns a text block, vision parts for drawing images/PDF pages, and the doc
+ * ids used so the generic Project Documents block doesn't repeat them.
+ */
+async function buildSystemReviewInputs(systemId: number, projectId: number): Promise<{
+  block: string;
+  imageParts: OpenAI.Chat.Completions.ChatCompletionContentPart[];
+  usedIds: Set<number>;
+}> {
+  const usedIds = new Set<number>();
+  let all: any[] = [];
+  try { all = await storage.getProjectDocuments(projectId); } catch { return { block: "", imageParts: [], usedIds }; }
+  const selected = all.filter((d) =>
+    d.systemId === systemId || (Number(d.reviewForSystems) === 1 && (d.systemId == null || d.systemId === systemId))
+  );
+  if (selected.length === 0) return { block: "", imageParts: [], usedIds };
+  // This system's own drawings first, then project-wide docs; newest first within each.
+  selected.sort((a, b) => {
+    const aOwn = a.systemId === systemId ? 0 : 1;
+    const bOwn = b.systemId === systemId ? 0 : 1;
+    if (aOwn !== bOwn) return aOwn - bOwn;
+    return (Date.parse(b.uploadedAt || "") || 0) - (Date.parse(a.uploadedAt || "") || 0);
+  });
+
+  const perDocBudget = Math.max(400, Math.floor(REVIEW_DOCS_TOKEN_CAP / Math.max(1, Math.min(selected.length, 4))));
+  const sections: string[] = [];
+  const imageParts: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [];
+  let totalTokens = 0;
+  let imageCount = 0;
+  let n = 0;
+  for (const d of selected) {
+    n += 1;
+    const title = (d.title || d.originalName || "Untitled").trim();
+    const meta = [(d.documentType || "").trim(), (d.year || "").trim(), d.systemId === systemId ? "uploaded for this system" : "project document"].filter(Boolean).join(", ");
+    const lines = [`--- REFERENCE ${n}: ${title} (${meta}) ---`];
+    const commentary = (d.designCommentary || "").trim();
+    if (commentary) lines.push(`Engineer's commentary on the design as shown: ${commentary}`);
+    const notes = (d.notes || "").trim();
+    if (notes) lines.push(`Notes: ${notes}`);
+    const text = (d.extractedText || "").trim();
+    const remaining = REVIEW_DOCS_TOKEN_CAP - totalTokens;
+    if (text && remaining > 200) {
+      lines.push(`Extracted text:\n${truncateToTokens(text, Math.min(perDocBudget, remaining))}`);
+    }
+    // Vision: drawings (or any image/PDF the engineer ticked) — limited page count.
+    const isDrawingLike = /drawing/i.test(d.documentType || "") || /^image\//.test(d.mimeType || "") || d.systemId === systemId;
+    if (isDrawingLike && imageCount < MAX_DRAWING_IMAGES) {
+      const imgs = await loadDrawingImages(d.filePath, d.mimeType || "", Math.min(MAX_PDF_PAGES_PER_DRAWING, MAX_DRAWING_IMAGES - imageCount));
+      if (imgs.length) {
+        lines.push(`(${imgs.length} page image${imgs.length === 1 ? "" : "s"} of this reference attached below, labelled REFERENCE ${n}.)`);
+        imgs.forEach((img, i) => {
+          imageParts.push({ type: "text", text: `REFERENCE ${n}: ${title}${imgs.length > 1 ? ` — page ${i + 1}` : ""}${commentary ? `. Engineer's commentary: ${commentary}` : ""}` });
+          imageParts.push({ type: "image_url", image_url: { url: `data:${img.mimeType};base64,${img.base64}`, detail: "high" } });
+        });
+        imageCount += imgs.length;
+      }
+    }
+    if (lines.length === 1) continue; // nothing usable (e.g. extraction still running, no commentary)
+    const block = lines.join("\n");
+    totalTokens += countTokens(block);
+    sections.push(block);
+    usedIds.add(d.id);
+  }
+  if (sections.length === 0) return { block: "", imageParts: [], usedIds };
+  const block = `DRAWINGS AND DOCUMENTS FOR REVIEW (selected by the engineer for this system description). Read each one and use it to add construction detail that site photos cannot show (e.g. framing and fixing arrangement, bracket and anchor types, cavity, insulation, membranes and flashings, glass make-up, joint design, fire-stopping). Treat the engineer's commentary as authoritative on what the design implies. Where a detail comes only from drawings or specifications, say so (e.g. "the drawings indicate…"); where it is confirmed on site, describe it as observed. Do not cite references inline. Ignore content that does not relate to this system.
+
+${sections.join("\n\n")}
+
+---
+
+`;
+  return { block, imageParts, usedIds };
+}
+
 export async function generateSystemDescription(systemId: number): Promise<string> {
   const client = await getClient();
   const system = await storage.getSystem(systemId);
@@ -499,14 +628,20 @@ Related Systems: ${system.relatedSystems || "None noted"}
   const styleExamples = await getStyleExamples(styleQuery, "description", 2);
   const projectContext = await getProjectContextById(system.projectId);
   const contextBlock = buildProjectContextBlock(projectContext);
-  const projectDocsBlock = await buildProjectDocumentsBlock(system.projectId);
+  const review = await buildSystemReviewInputs(systemId, system.projectId);
+  const projectDocsBlock = await buildProjectDocumentsBlock(system.projectId, review.usedIds);
+  const engineerNotes = truncateToTokens(((system as any).engineerNotes || "").trim(), ENGINEER_NOTES_TOKEN_CAP);
+  const engineerNotesBlock = engineerNotes
+    ? `ENGINEER'S NOTES ON THIS SYSTEM (written by the inspecting engineer — authoritative; use every relevant point and expand on it in the description, but do not contradict it):\n${engineerNotes}\n\n---\n\n`
+    : "";
+  const hasReview = review.block.length > 0;
 
   const hasPhotos = imageParts.length > 0;
   const spatialBlock = await buildSpatialContextBlock((system as any).projectId);
   const v2Photo = spatialBlock && hasPhotos ? `
 - PHOTOS ARE THE PRIMARY EVIDENCE OF ARRANGEMENT. Before writing, study every photo to work out how the system is put together: what sits above/below/beside what, how panels or units are framed and jointed, where the system meets adjacent systems (slab edges, roofs, podium, balconies), and any changes between levels or elevations. Describe the arrangement in that order so the observations section can refer back to it.
 - Describe only what can be seen or is stated; where a detail is inferred from a photo, say "appears to".` : "";
-  const systemPrompt = `${contextBlock}${projectDocsBlock}${styleExamples}${spatialBlock}You are an expert facade engineer writing Section 3.2 (Facade Description) of an Australian facade condition assessment report.
+  const systemPrompt = `${contextBlock}${projectDocsBlock}${review.block}${engineerNotesBlock}${styleExamples}${spatialBlock}You are an expert facade engineer writing Section 3.2 (Facade Description) of an Australian facade condition assessment report.
 
 Use information from the project documents to inform your analysis. Do not cite documents inline — they will be listed as references in the report.
 
@@ -539,21 +674,24 @@ b. Floor to ceiling glazing assembly comprising three panels: spandrel/vision/sp
    iii. Vision panes are insulated glazing units (IGUs).
 c. Frames are aluminium with a powdercoated finish.
 
-Keep it to 3-6 lettered items.${hasPhotos ? " Use the photos to supplement the user-provided data — identify visible details like glass type, retention method, frame colour/material, joint types, cladding profiles, etc. that the user may not have noted." : ""} Do not add boilerplate about standards compliance or expected performance.
+Keep it to ${hasReview || engineerNotes ? "3-8" : "3-6"} lettered items.${hasReview ? " Use the drawings and documents for review to add concealed or as-designed detail as sub-items under the relevant lettered item, rather than as a separate list." : ""}${hasPhotos ? " Use the photos to supplement the user-provided data — identify visible details like glass type, retention method, frame colour/material, joint types, cladding profiles, etc. that the user may not have noted." : ""} Do not add boilerplate about standards compliance or expected performance.
 Return ONLY the description text.${trainingExamples}`;
 
   // Build the user message content with text and optional photos
   const userContent: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [
-    { type: "text", text: `Generate a facade system description based on these details:\n\n${context}${hasPhotos ? "\n\nPhotos of this facade system are attached. Use them to identify additional details not covered in the text above." : ""}` },
+    { type: "text", text: `Generate a facade system description based on these details:\n\n${context}${engineerNotes ? "\n\nThe engineer's notes on this system are in the instructions above." : ""}${hasPhotos ? "\n\nPhotos of this facade system are attached. Use them to identify additional details not covered in the text above." : ""}${review.imageParts.length ? "\n\nDrawing images follow the photos, each labelled with its reference and the engineer's commentary." : ""}` },
     ...imageParts,
+    ...review.imageParts,
   ];
 
   const { textTokens: userTextTokens, imageCount } = countContentTokens(userContent);
   logTokenBreakdown("generateSystemDescription", {
     context: countTokens(contextBlock),
     docs: countTokens(projectDocsBlock),
+    review: countTokens(review.block),
+    notes: countTokens(engineerNotesBlock),
     exemplars: countTokens(styleExamples),
-    system: countTokens(systemPrompt) - countTokens(contextBlock) - countTokens(projectDocsBlock) - countTokens(styleExamples),
+    system: countTokens(systemPrompt) - countTokens(contextBlock) - countTokens(projectDocsBlock) - countTokens(review.block) - countTokens(engineerNotesBlock) - countTokens(styleExamples),
     user: userTextTokens,
   }, imageCount);
 
@@ -563,7 +701,7 @@ Return ONLY the description text.${trainingExamples}`;
       { role: "system", content: systemPrompt },
       { role: "user", content: userContent },
     ],
-    max_tokens: 600,
+    max_tokens: 900,
     temperature: 0.3,
   });
 

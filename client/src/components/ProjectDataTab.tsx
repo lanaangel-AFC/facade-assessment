@@ -18,6 +18,7 @@ import {
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { Upload, Trash2, Download, Loader2, FileText, ClipboardList } from "lucide-react";
@@ -52,7 +53,13 @@ interface ProjectDocument {
   extractionStatus: string | null;
   extractionError: string | null;
   extractedText: string | null;
+  reviewForSystems: number | null;
+  systemId: number | null;
+  designCommentary: string | null;
 }
+
+// Types that are usually worth the AI reading when describing systems.
+const REVIEW_BY_DEFAULT = ["Drawing", "Specification"];
 
 function StatusBadge({ status }: { status: string | null }) {
   const s = (status || "").toLowerCase();
@@ -75,7 +82,10 @@ export default function ProjectDataTab({ projectId }: { projectId: number }) {
     publisher: "",
     documentType: "",
     notes: "",
+    designCommentary: "",
   });
+  const [reviewForSystems, setReviewForSystems] = useState(false);
+  const [reviewTouched, setReviewTouched] = useState(false);
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -84,6 +94,10 @@ export default function ProjectDataTab({ projectId }: { projectId: number }) {
   const debounceTimers = useRef<Record<number, ReturnType<typeof setTimeout>>>({});
 
   const docsKey = [`/api/projects/${projectId}/documents`] as const;
+  const { data: systems = [] } = useQuery<{ id: number; name: string }[]>({
+    queryKey: [`/api/projects/${projectId}/systems`],
+  });
+  const systemName = (id: number | null) => systems.find((x) => x.id === id)?.name || "";
   const { data: docs = [], refetch } = useQuery<ProjectDocument[]>({
     queryKey: docsKey,
     refetchInterval: (q) => {
@@ -108,7 +122,7 @@ export default function ProjectDataTab({ projectId }: { projectId: number }) {
   });
 
   const patchMutation = useMutation({
-    mutationFn: async ({ id, patch }: { id: number; patch: Record<string, string> }) => {
+    mutationFn: async ({ id, patch }: { id: number; patch: Record<string, string | number> }) => {
       const res = await fetch(`${API_BASE}/api/project-documents/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -159,6 +173,10 @@ export default function ProjectDataTab({ projectId }: { projectId: number }) {
       if (uploadMeta.publisher) fd.append("publisher", uploadMeta.publisher);
       if (uploadMeta.documentType) fd.append("documentType", uploadMeta.documentType);
       if (uploadMeta.notes) fd.append("notes", uploadMeta.notes);
+      if (reviewForSystems) {
+        fd.append("reviewForSystems", "1");
+        if (uploadMeta.designCommentary) fd.append("designCommentary", uploadMeta.designCommentary);
+      }
 
       const res = await fetch(`${API_BASE}/api/projects/${projectId}/documents`, {
         method: "POST",
@@ -171,7 +189,9 @@ export default function ProjectDataTab({ projectId }: { projectId: number }) {
       toast({ title: "Uploaded", description: "Text extraction running in the background." });
       setUploadOpen(false);
       setUploadFile(null);
-      setUploadMeta({ author: "", year: "", title: "", publisher: "", documentType: "", notes: "" });
+      setUploadMeta({ author: "", year: "", title: "", publisher: "", documentType: "", notes: "", designCommentary: "" });
+      setReviewForSystems(false);
+      setReviewTouched(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
       refetch();
     } catch (e: any) {
@@ -213,6 +233,7 @@ export default function ProjectDataTab({ projectId }: { projectId: number }) {
                 <TableHead className="w-20">Year</TableHead>
                 <TableHead className="w-36">Publisher</TableHead>
                 <TableHead className="min-w-[160px]">Notes</TableHead>
+                <TableHead className="w-28 text-center" title="AI reviews this document when generating system descriptions">System review</TableHead>
                 <TableHead className="w-32">Status</TableHead>
                 <TableHead className="w-24 text-right">Actions</TableHead>
               </TableRow>
@@ -275,6 +296,21 @@ export default function ProjectDataTab({ projectId }: { projectId: number }) {
                       value={valueFor(d, "notes")}
                       onChange={(e) => handleFieldChange(d, "notes", e.target.value)}
                     />
+                  </TableCell>
+                  <TableCell className="text-center">
+                    <div className="flex flex-col items-center gap-1">
+                      <Checkbox
+                        checked={Number(d.reviewForSystems) === 1 || d.systemId != null}
+                        disabled={d.systemId != null}
+                        onCheckedChange={(v) => patchMutation.mutate({ id: d.id, patch: { reviewForSystems: v ? 1 : 0 } })}
+                        aria-label="Review for system descriptions"
+                      />
+                      {d.systemId != null ? (
+                        <span className="text-[10px] text-muted-foreground leading-tight" title="Uploaded from the system page; always reviewed for that system">
+                          {systemName(d.systemId) || "System drawing"}
+                        </span>
+                      ) : null}
+                    </div>
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-col gap-1">
@@ -347,7 +383,10 @@ export default function ProjectDataTab({ projectId }: { projectId: number }) {
                 <Label>Document type</Label>
                 <Select
                   value={uploadMeta.documentType}
-                  onValueChange={(v) => setUploadMeta((m) => ({ ...m, documentType: v }))}
+                  onValueChange={(v) => {
+                    setUploadMeta((m) => ({ ...m, documentType: v }));
+                    if (!reviewTouched) setReviewForSystems(REVIEW_BY_DEFAULT.includes(v));
+                  }}
                 >
                   <SelectTrigger>
                     <SelectValue placeholder="Select type" />
@@ -400,6 +439,32 @@ export default function ProjectDataTab({ projectId }: { projectId: number }) {
                 onChange={(e) => setUploadMeta((m) => ({ ...m, notes: e.target.value }))}
                 rows={2}
               />
+            </div>
+            <div className="rounded-md border p-3 space-y-2">
+              <label className="flex items-start gap-2 text-sm cursor-pointer">
+                <Checkbox
+                  checked={reviewForSystems}
+                  onCheckedChange={(v) => { setReviewForSystems(!!v); setReviewTouched(true); }}
+                  className="mt-0.5"
+                />
+                <span>
+                  Review for system descriptions
+                  <span className="block text-xs text-muted-foreground">
+                    The AI reads this document when generating every system description. Useful for drawings and specifications.
+                  </span>
+                </span>
+              </label>
+              {reviewForSystems && (
+                <div>
+                  <Label className="text-xs">Commentary on the design (optional)</Label>
+                  <Textarea
+                    value={uploadMeta.designCommentary}
+                    onChange={(e) => setUploadMeta((m) => ({ ...m, designCommentary: e.target.value }))}
+                    rows={2}
+                    placeholder="e.g. Drawings show the cladding fixed to top-hats with no cavity drainage at slab edges."
+                  />
+                </div>
+              )}
             </div>
           </div>
           <DialogFooter>

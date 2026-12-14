@@ -332,6 +332,12 @@ for (const sql of [
   )`,
 ]) { try { sqlite.exec(sql); } catch {} }
 
+// System-description inputs: engineer notes on systems; review flag, system link
+// and design commentary on project documents (drawings, specifications).
+for (const sql of [
+  `ALTER TABLE facade_systems ADD COLUMN engineer_notes TEXT DEFAULT ''`,
+]) { try { sqlite.exec(sql); } catch {} }
+
 // Auto-ingested-passage tracking fields on report_library_passages (Feature 2)
 try { sqlite.exec(`ALTER TABLE report_library_passages ADD COLUMN source_project_id INTEGER`); } catch {}
 try { sqlite.exec(`ALTER TABLE report_library_passages ADD COLUMN text_hash TEXT DEFAULT ''`); } catch {}
@@ -378,6 +384,11 @@ try {
 } catch (e) {
   console.error("[migration] project_documents CREATE failed:", e);
 }
+for (const sql of [
+  `ALTER TABLE project_documents ADD COLUMN review_for_systems INTEGER DEFAULT 0`,
+  `ALTER TABLE project_documents ADD COLUMN system_id INTEGER`,
+  `ALTER TABLE project_documents ADD COLUMN design_commentary TEXT DEFAULT ''`,
+]) { try { sqlite.exec(sql); } catch {} }
 
 export const db = drizzle(sqlite);
 export { dataDir };

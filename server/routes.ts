@@ -1513,6 +1513,9 @@ export async function registerRoutes(
         publisher: (body.publisher || "").toString(),
         documentType: (body.documentType || "").toString(),
         notes: (body.notes || "").toString(),
+        reviewForSystems: ["1", "true", "on"].includes(String(body.reviewForSystems || "").toLowerCase()) ? 1 : 0,
+        systemId: Number.isFinite(Number(body.systemId)) && Number(body.systemId) > 0 ? Number(body.systemId) : null,
+        designCommentary: (body.designCommentary || "").toString(),
         extractionStatus: "pending",
         extractionError: "",
         extractedText: "",
@@ -1542,9 +1545,13 @@ export async function registerRoutes(
       const body = req.body || {};
       // Only accept bibliographic / display fields here
       const patch: Record<string, unknown> = {};
-      const ALLOWED = ["author", "year", "title", "publisher", "documentType", "notes"];
+      const ALLOWED = ["author", "year", "title", "publisher", "documentType", "notes", "designCommentary"];
       for (const k of ALLOWED) {
         if (k in body) patch[k] = (body[k] ?? "").toString();
+      }
+      if ("reviewForSystems" in body) {
+        const v = body.reviewForSystems;
+        patch.reviewForSystems = v === true || v === 1 || ["1", "true", "on"].includes(String(v).toLowerCase()) ? 1 : 0;
       }
       const updated = await storage.updateProjectDocument(id, patch as any);
       if (!updated) return res.status(404).json({ message: "Document not found" });

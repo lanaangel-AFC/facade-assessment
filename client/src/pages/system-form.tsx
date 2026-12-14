@@ -11,6 +11,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { ArrowLeft, Camera, Upload, X, ImageIcon, Save, Plus, Trash2, Sparkles, Loader2 } from "lucide-react";
 import { PhotoCaptionInput } from "@/components/PhotoCaptionInput";
+import { DictationButton } from "@/components/DictationButton";
+import { SystemDrawingsCard } from "@/components/SystemDrawingsCard";
 import type { FacadeSystem, Photo, CustomRoofType } from "@shared/schema";
 import { useState, useRef, useEffect, useCallback } from "react";
 
@@ -87,6 +89,7 @@ export default function SystemForm() {
     estimatedAge: "",
     relatedSystems: "",
     aiDescription: "",
+    engineerNotes: "",
   });
 
   const [systemTypeSelect, setSystemTypeSelect] = useState("");
@@ -131,6 +134,7 @@ export default function SystemForm() {
         estimatedAge: existingSystem.estimatedAge || "",
         relatedSystems: existingSystem.relatedSystems || "",
         aiDescription: existingSystem.aiDescription || "",
+        engineerNotes: (existingSystem as any).engineerNotes || "",
       });
       const saved = existingSystem.systemType || "";
       const isStandard = SYSTEM_TYPES.includes(saved) && saved !== "Other";
@@ -746,6 +750,26 @@ export default function SystemForm() {
           </div>
         </Card>
 
+        {/* Engineer's notes for the AI */}
+        <div>
+          <div className="flex items-center gap-2 mb-1">
+            <Label htmlFor="engineerNotes">Notes for the AI</Label>
+            <DictationButton
+              onTranscript={(text) => setForm((prev) => ({ ...prev, engineerNotes: prev.engineerNotes + (prev.engineerNotes ? " " : "") + text }))}
+            />
+          </div>
+          <Textarea
+            id="engineerNotes"
+            placeholder="Anything you know about this system that photos won't show, e.g. 'Unitised, stack joints at each slab, toggle-fixed spandrels, 2004 reglaze of the north elevation.' Read by the AI only; not exported."
+            value={form.engineerNotes}
+            onChange={set("engineerNotes")}
+            rows={4}
+          />
+        </div>
+
+        {/* Drawings with design commentary */}
+        <SystemDrawingsCard projectId={Number(projectId)} systemId={isEdit ? Number(systemId) : undefined} />
+
         {/* AI Description */}
         <div>
           <div className="flex items-center justify-between mb-1">
@@ -759,6 +783,8 @@ export default function SystemForm() {
                 onClick={async () => {
                   setAiDescribing(true);
                   try {
+                    // Save the notes first so the AI reads the latest text.
+                    await apiRequest("PATCH", `/api/systems/${systemId}`, { engineerNotes: form.engineerNotes });
                     const res = await aiRequest("/api/ai/generate-system-description", { systemId: Number(systemId) });
                     const data = await res.json();
                     setForm(prev => ({ ...prev, aiDescription: data.description }));
