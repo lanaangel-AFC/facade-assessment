@@ -1,5 +1,7 @@
 import { Switch, Route, Router, useParams } from "wouter";
 import { useHashLocation } from "wouter/use-hash-location";
+import { AuthGate } from "@/components/AuthGate";
+import UsersPage from "@/pages/users";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -46,6 +48,7 @@ function AppRouter() {
       <Route path="/projects/:projectId/capex" component={CapexPageKeyed} />
       <Route path="/projects/:id/elevations/:elevationId" component={ElevationView} />
       <Route path="/settings" component={Settings} />
+      <Route path="/users" component={UsersPage} />
       <Route component={NotFound} />
     </Switch>
   );
@@ -58,9 +61,11 @@ function App() {
         <Toaster />
         <Router hook={useHashLocation}>
           <div className="min-h-screen flex flex-col">
-            <main className="flex-1">
-              <AppRouter />
-            </main>
+            <AuthGate>
+              <main className="flex-1">
+                <AppRouter />
+              </main>
+            </AuthGate>
             <footer className="py-3 px-4 text-center border-t">
               <PerplexityAttribution />
             </footer>

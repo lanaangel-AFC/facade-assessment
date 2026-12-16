@@ -391,7 +391,7 @@ for (const sql of [
 ]) { try { sqlite.exec(sql); } catch {} }
 
 export const db = drizzle(sqlite);
-export { dataDir };
+export { dataDir, sqlite };
 
 // ---------------------------------------------------------------------------
 // Observation ID helpers (module-scope, synchronous — safe to call from

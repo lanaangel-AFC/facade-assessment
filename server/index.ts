@@ -2,9 +2,12 @@ import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { createServer } from "http";
+import { registerAccess } from "./access";
 
 const app = express();
 const httpServer = createServer(app);
+// Railway terminates HTTPS at its proxy; trust it so secure cookies and req.ip work.
+app.set("trust proxy", 1);
 
 declare module "http" {
   interface IncomingMessage {
@@ -68,6 +71,8 @@ app.get("/healthz", (_req, res) => {
 (async () => {
   console.log(`[startup] NODE_ENV=${process.env.NODE_ENV} PORT=${process.env.PORT} DATA_DIR=${process.env.DATA_DIR}`);
   try {
+    // Sign-in and per-project access, before every other route.
+    registerAccess(app);
     await registerRoutes(httpServer, app);
     console.log("[startup] Routes registered");
   } catch (e) {
